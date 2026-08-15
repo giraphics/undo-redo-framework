@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    # One red cell should not hide the others - a portability library wants to know about every
+    # platform on every run, not just the first that broke.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "Ubuntu / GCC"
+            os: ubuntu-latest
+            cmake_args: -DCMAKE_CXX_COMPILER=g++
+          - name: "Ubuntu / Clang"
+            os: ubuntu-latest
+            cmake_args: -DCMAKE_CXX_COMPILER=clang++
+          - name: "macOS / AppleClang"
+            os: macos-latest
+            cmake_args: ""
+          - name: "Windows / MSVC"
+            os: windows-latest
+            cmake_args: ""
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # UNDO_WERROR is the point of the matrix: the library claims to be warning-clean on every
+      # major compiler, so a new warning has to fail the build rather than scroll past.
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DUNDO_WERROR=ON ${{ matrix.cmake_args }}
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Test
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
+  # Header-only libraries rot in a specific way: someone adds a header that only compiles because
+  # another header happened to be included first. This catches that by compiling each one alone.
+  standalone-headers:
+    name: "Headers compile in isolation"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile each header on its own
+        run: |
+          set -e
+          for header in include/undo/*.hpp; do
+            echo "== $header"
+            echo "#include <$(basename "$header")>" > /tmp/tu.cpp
+            echo "int main() { return 0; }" >> /tmp/tu.cpp
+            g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror \
+                -I "include/undo" /tmp/tu.cpp -o /tmp/tu
+          done
